@@ -29,6 +29,23 @@ How a question is answered:
 ## Repository layout
 
 ```
+src/meeting_kg/           The Python package (src layout); installed into .venv by uv sync
+  pipeline/               Batch job that builds the graph
+    config.py             Reads .env; holds the IRI base in one place
+    reader.py             Neon rows → transcript JSON
+    extract.py            LLM extraction through the gateway (prompt in prompts/extraction.md)
+    resolve.py            Entity resolution by email
+    to_rdf.py             Extraction JSON → RDF with rdflib
+    validate.py           pySHACL; failures go to a review table in Neon
+    load_neo4j.py         Nodes and edges, with a uri on every node
+    run.py                Runs every step in order
+  api/                    FastAPI, the only entry point
+    main.py               POST /ask
+    models.py             Pydantic request and response models
+    llm.py                LiteLLM client and the tool-calling loop
+    context.py            Ontology summary and store tags for the prompt
+    tools/                neo4j_tools.py and stardog_tools.py run the query files in semantic/queries
+    join.py               Merges results on email and meeting id
 semantic/                 Standards layer, no Python
   ontology/               meeting_kg.owl.ttl: RDFS + OWL classes, relations, store tags
   shapes/                 meeting_kg.shacl.ttl: SHACL rules, plus the blocked_by cycle rule
@@ -38,25 +55,9 @@ semantic/                 Standards layer, no Python
   queries/cypher/         One .cypher per Neo4j tool
   examples/               good_meeting.ttl (passes SHACL), bad_meeting.ttl (fails)
 sql/neon_schema.sql       Neon tables
-pipeline/                 Batch job that builds the graph
-  config.py               Reads .env; holds the IRI base in one place
-  reader.py               Neon rows → transcript JSON
-  extract.py              LLM extraction through the gateway (prompt in prompts/extraction.md)
-  resolve.py              Entity resolution by email
-  to_rdf.py               Extraction JSON → RDF with rdflib
-  validate.py             pySHACL; failures go to a review table in Neon
-  load_neo4j.py           Nodes and edges, with a uri on every node
-  run.py                  Runs every step in order
-api/                      FastAPI, the only entry point
-  main.py                 POST /ask
-  models.py               Pydantic request and response models
-  llm.py                  LiteLLM client and the tool-calling loop
-  context.py              Ontology summary and store tags for the prompt
-  tools/                  neo4j_tools.py and stardog_tools.py run the query files above
-  join.py                 Merges results on email and meeting id
 tests/                    test_shapes.py, test_tools.py, questions.yaml (questions + expected store)
 docker-compose.yml        Neo4j
-pyproject.toml, uv.lock   Dependencies, managed with uv
+pyproject.toml, uv.lock   Dependencies and build config, managed with uv
 ```
 
 ## Ontology
@@ -128,9 +129,9 @@ Load `semantic/ontology/meeting_kg.owl.ttl` into Stardog and register the virtua
 ## Running
 
 ```bash
-uv run python -m pipeline.run         # read → extract → resolve → RDF → validate → load Neo4j
-uv run uvicorn api.main:app --reload  # POST /ask, Swagger at /docs
-uv run pytest                         # SHACL examples and query tools
+uv run python -m meeting_kg.pipeline.run         # read → extract → resolve → RDF → validate → load Neo4j
+uv run uvicorn meeting_kg.api.main:app --reload  # POST /ask, Swagger at /docs
+uv run pytest                                    # SHACL examples and query tools
 ```
 
 ## Prototype scope
