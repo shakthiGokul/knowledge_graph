@@ -56,6 +56,7 @@ api/                      FastAPI, the only entry point
   join.py                 Merges results on email and meeting id
 tests/                    test_shapes.py, test_tools.py, questions.yaml (questions + expected store)
 docker-compose.yml        Neo4j
+pyproject.toml, uv.lock   Dependencies, managed with uv
 ```
 
 ## Ontology
@@ -113,11 +114,11 @@ Example questions it must answer:
 
 ## Setup
 
-Requirements: Python 3, Docker, a Neon database, Stardog (Cloud free, or Docker with a license file) and an API key for an LLM provider that supports tool calling.
+Requirements: [uv](https://docs.astral.sh/uv/) (it installs Python 3.14 itself), Docker, a Neon database, Stardog (Cloud free, or Docker with a license file) and an API key for an LLM provider that supports tool calling.
 
 ```bash
 cp .env.example .env          # fill in NEON_URL, NEO4J_*, STARDOG_*, LLM keys; never commit .env
-pip install -r requirements.txt
+uv sync                       # creates .venv from pyproject.toml + uv.lock
 docker compose up -d          # Neo4j
 psql "$NEON_URL" -f sql/neon_schema.sql
 ```
@@ -127,9 +128,9 @@ Load `semantic/ontology/meeting_kg.owl.ttl` into Stardog and register the virtua
 ## Running
 
 ```bash
-python -m pipeline.run              # read → extract → resolve → RDF → validate → load Neo4j
-uvicorn api.main:app --reload       # POST /ask, Swagger at /docs
-pytest                              # SHACL examples and query tools
+uv run python -m pipeline.run         # read → extract → resolve → RDF → validate → load Neo4j
+uv run uvicorn api.main:app --reload  # POST /ask, Swagger at /docs
+uv run pytest                         # SHACL examples and query tools
 ```
 
 ## Prototype scope
