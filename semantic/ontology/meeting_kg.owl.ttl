@@ -1,0 +1,234 @@
+# =====================================================================
+# Meeting knowledge graph: ontology
+# Namespace: https://kestrel.example/kg/
+# Version 0.1
+# =====================================================================
+#
+# QUESTIONS THIS ONTOLOGY MUST ANSWER
+#   Q1  Who organised the meeting, and what is its context (title, project)?
+#   Q2  Who attended, and what came out of the meeting?
+#   Q3  What action items does each person own, and are they resolved?
+#   Q4  What is the summary of the meeting?
+#
+# HOW EACH NOUN WAS MODELLED
+#   Meeting       -> class
+#   Person        -> class   (organiser, attendee, owner, speaker are roles = properties)
+#   Utterance     -> class   (one transcript line; the source of every outcome)
+#   Outcome       -> class MeetingOutcome
+#   Action item   -> class ActionItem   (subclass of MeetingOutcome)
+#   Decision      -> class Decision     (subclass of MeetingOutcome)
+#   Context       -> values  title, project
+#   Queries       -> status of an action item (resolved or not)
+#   Summary       -> value   meetingSummary (text about a meeting, not a thing)
+#
+# CLASSES
+#   Meeting, Person, Utterance, MeetingOutcome, ActionItem, Decision,
+#   ActionItemStatus
+#
+# HIERARCHY (is a)
+#   ActionItem -> MeetingOutcome
+#   Decision   -> MeetingOutcome
+#
+# LINKS (object properties: domain -> range)
+#   organiser      Meeting        -> Person
+#   attended       Person         -> Meeting
+#   partOf         Utterance      -> Meeting
+#   spokenBy       Utterance      -> Person
+#   raisedIn       MeetingOutcome -> Meeting
+#   extractedFrom  MeetingOutcome -> Utterance
+#   ownedBy        ActionItem     -> Person
+#   owns           Person         -> ActionItem   (inverse of ownedBy)
+#   status         ActionItem     -> ActionItemStatus
+#   blockedBy      ActionItem     -> ActionItem   (transitive)
+#
+# VALUES (datatype properties, by class)
+#   Meeting         meetingId, title, project, startedAt, durationMin, meetingSummary
+#   Person          email, fullName, team, isExternal
+#   Utterance       seq, offsetSeconds, speakerLabel, text
+#   MeetingOutcome  summary, confidence
+#   ActionItem      dueDate
+#
+# STATUS VALUES (resolved = Completed; not resolved = the other four)
+#   Open, InProgress, Blocked, Completed, ToBeAnalysed
+#
+# HOW WE BUILT IT (bottom-up)
+#   1. Wrote the questions.
+#   2. Listed the nouns and sorted them into classes, roles and values.
+#   3. Generalised: ActionItem and Decision share properties -> MeetingOutcome.
+#   4. Connected everything to Meeting with links (partOf, attended, raisedIn).
+#
+# STORE TAGS (:store, for LLM routing)
+#   both: Meeting, Person    stardog: Utterance    neo4j: outcomes and status
+# =====================================================================
+
+# ---- Prefixes -------------------------------------------------------
+
+@prefix :     <https://kestrel.example/kg/> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+# ---- The ontology itself --------------------------------------------
+
+<https://kestrel.example/kg/> a owl:Ontology ;
+    rdfs:label      "Meeting knowledge graph" ;
+    rdfs:comment    "Meetings, the people in them, what was said, the action items each person owns, and a summary of each meeting." ;
+    owl:versionInfo "0.1" .
+
+# ---- Our own annotation, for LLM routing ----------------------------
+
+:store a owl:AnnotationProperty ;
+    rdfs:label   "store" ;
+    rdfs:comment "Where instances of this class live: neo4j, stardog or both." .
+
+# ---- Classes --------------------------------------------------------
+
+:Meeting a owl:Class ;
+    rdfs:label   "meeting" ;
+    rdfs:comment "A scheduled conversation with a title, a project, an organiser and a start time." ;
+    :store       "both" .
+
+:Person a owl:Class ;
+    rdfs:label   "person" ;
+    rdfs:comment "Someone who attends meetings, identified by email, with a full name, a team, and whether they are external." ;
+    :store       "both" .
+
+:Utterance a owl:Class ;
+    rdfs:label   "utterance" ;
+    rdfs:comment "One line of a meeting transcript, with its position, the speaker label, the speaker when known, and the text." ;
+    :store       "stardog" .
+
+:MeetingOutcome a owl:Class ;
+    rdfs:label   "meeting outcome" ;
+    rdfs:comment "Something a meeting produced: an action item or a decision. Always traced to the line it came from." ;
+    :store       "neo4j" .
+
+:ActionItem a owl:Class ;
+    rdfs:subClassOf :MeetingOutcome ;
+    rdfs:label   "action item" ;
+    rdfs:comment "A task someone agreed to do in a meeting, with one owner and a status." ;
+    :store       "neo4j" .
+
+:Decision a owl:Class ;
+    rdfs:subClassOf :MeetingOutcome ;
+    rdfs:label   "decision" ;
+    rdfs:comment "A choice the meeting agreed on. It has no owner." ;
+    :store       "neo4j" .
+
+:ActionItemStatus a owl:Class ;
+    rdfs:label   "action item status" ;
+    rdfs:comment "Where an action item stands: Open, InProgress, Blocked, Completed or ToBeAnalysed." ;
+    :store       "neo4j" .
+
+:ActionItem owl:disjointWith :Decision .
+
+# ---- Status values --------------------------------------------------
+
+:Open a owl:NamedIndividual , :ActionItemStatus ;
+    rdfs:label   "open" ;
+    rdfs:comment "Agreed in the meeting, the owner is known, and work has not started." .
+
+:InProgress a owl:NamedIndividual , :ActionItemStatus ;
+    rdfs:label   "in progress" ;
+    rdfs:comment "The owner has started working on it, but it is not done yet." .
+
+:Blocked a owl:NamedIndividual , :ActionItemStatus ;
+    rdfs:label   "blocked" ;
+    rdfs:comment "Cannot move until another action item is done. It has a blockedBy link." .
+
+:Completed a owl:NamedIndividual , :ActionItemStatus ;
+    rdfs:label   "completed" ;
+    rdfs:comment "The owner has finished the task. This is the only resolved status." .
+
+:ToBeAnalysed a owl:NamedIndividual , :ActionItemStatus ;
+    rdfs:label   "to be analysed" ;
+    rdfs:comment "Extracted, but the meaning or owner is unclear, or the LLM confidence is below 0.7. A person must review it." .
+
+:ActionItemStatus owl:oneOf ( :Open :InProgress :Blocked :Completed :ToBeAnalysed ) .
+
+# ---- Links (object properties) --------------------------------------
+
+:organiser a owl:ObjectProperty ;
+    rdfs:domain  :Meeting ;   rdfs:range :Person ;
+    rdfs:label   "organiser" ;
+    rdfs:comment "The person who organised the meeting." .
+
+:attended a owl:ObjectProperty ;
+    rdfs:domain  :Person ;    rdfs:range :Meeting ;
+    rdfs:label   "attended" ;
+    rdfs:comment "A meeting this person joined." .
+
+:partOf a owl:ObjectProperty ;
+    rdfs:domain  :Utterance ; rdfs:range :Meeting ;
+    rdfs:label   "part of" ;
+    rdfs:comment "The meeting this transcript line belongs to." .
+
+:spokenBy a owl:ObjectProperty ;
+    rdfs:domain  :Utterance ; rdfs:range :Person ;
+    rdfs:label   "spoken by" ;
+    rdfs:comment "The person who said this line. Left out when the speaker is unknown." .
+
+:raisedIn a owl:ObjectProperty ;
+    rdfs:domain  :MeetingOutcome ; rdfs:range :Meeting ;
+    rdfs:label   "raised in" ;
+    rdfs:comment "The meeting this action item or decision came out of." .
+
+:extractedFrom a owl:ObjectProperty ;
+    rdfs:domain  :MeetingOutcome ; rdfs:range :Utterance ;
+    rdfs:label   "extracted from" ;
+    rdfs:comment "The transcript line this outcome was found in." .
+
+:ownedBy a owl:ObjectProperty ;
+    rdfs:domain  :ActionItem ; rdfs:range :Person ;
+    rdfs:label   "owned by" ;
+    rdfs:comment "The person responsible for doing this action item. Not always the speaker." .
+
+:owns a owl:ObjectProperty ;
+    owl:inverseOf :ownedBy ;
+    rdfs:domain  :Person ;    rdfs:range :ActionItem ;
+    rdfs:label   "owns" ;
+    rdfs:comment "An action item this person is responsible for. Inferred from ownedBy; never written in data." .
+
+:status a owl:ObjectProperty ;
+    rdfs:domain  :ActionItem ; rdfs:range :ActionItemStatus ;
+    rdfs:label   "status" ;
+    rdfs:comment "Where this action item stands: Open, InProgress, Blocked, Completed or ToBeAnalysed." .
+
+:blockedBy a owl:ObjectProperty , owl:TransitiveProperty ;
+    rdfs:domain  :ActionItem ; rdfs:range :ActionItem ;
+    rdfs:label   "blocked by" ;
+    rdfs:comment "Another action item that must be done first. If A is blocked by B and B by C, A is blocked by C." .
+
+# ---- Values (datatype properties) -----------------------------------
+
+# Meeting
+:meetingId      a owl:DatatypeProperty ; rdfs:domain :Meeting ; rdfs:range xsd:string ;   rdfs:label "meeting id" ;      rdfs:comment "The meeting's id in Neon, e.g. M-001. Join key with Stardog." .
+:title          a owl:DatatypeProperty ; rdfs:domain :Meeting ; rdfs:range xsd:string ;   rdfs:label "title" .
+:project        a owl:DatatypeProperty ; rdfs:domain :Meeting ; rdfs:range xsd:string ;   rdfs:label "project" ;         rdfs:comment "The project the meeting is about." .
+:startedAt      a owl:DatatypeProperty ; rdfs:domain :Meeting ; rdfs:range xsd:dateTime ; rdfs:label "started at" .
+:durationMin    a owl:DatatypeProperty ; rdfs:domain :Meeting ; rdfs:range xsd:integer ;  rdfs:label "duration (minutes)" .
+:meetingSummary a owl:DatatypeProperty ; rdfs:domain :Meeting ; rdfs:range xsd:string ;   rdfs:label "meeting summary" ; rdfs:comment "A short summary of the meeting, written by the LLM." .
+
+# Person
+:email          a owl:DatatypeProperty ; rdfs:domain :Person ; rdfs:range xsd:string ;    rdfs:label "email" ;           rdfs:comment "Unique email. Join key between Neo4j and Stardog." .
+:fullName       a owl:DatatypeProperty ; rdfs:domain :Person ; rdfs:range xsd:string ;    rdfs:label "full name" .
+:team           a owl:DatatypeProperty ; rdfs:domain :Person ; rdfs:range xsd:string ;    rdfs:label "team" .
+:isExternal     a owl:DatatypeProperty ; rdfs:domain :Person ; rdfs:range xsd:boolean ;   rdfs:label "is external" ;     rdfs:comment "True for people outside the company, such as vendors." .
+
+# Utterance
+:seq            a owl:DatatypeProperty ; rdfs:domain :Utterance ; rdfs:range xsd:integer ; rdfs:label "sequence" ;       rdfs:comment "Position of the line in the transcript, from 1." .
+:offsetSeconds  a owl:DatatypeProperty ; rdfs:domain :Utterance ; rdfs:range xsd:integer ; rdfs:label "offset (seconds)" .
+:speakerLabel   a owl:DatatypeProperty ; rdfs:domain :Utterance ; rdfs:range xsd:string ;  rdfs:label "speaker label" ;  rdfs:comment "The speaker name exactly as the transcript shows it." .
+:text           a owl:DatatypeProperty ; rdfs:domain :Utterance ; rdfs:range xsd:string ;  rdfs:label "text" .
+
+# MeetingOutcome (shared by ActionItem and Decision)
+:summary        a owl:DatatypeProperty ; rdfs:domain :MeetingOutcome ; rdfs:range xsd:string ;  rdfs:label "summary" ;   rdfs:comment "One short sentence saying what the action item or decision is." .
+:confidence     a owl:DatatypeProperty ; rdfs:domain :MeetingOutcome ; rdfs:range xsd:decimal ; rdfs:label "confidence" ; rdfs:comment "How sure the LLM was, from 0 to 1." .
+
+# ActionItem
+:dueDate        a owl:DatatypeProperty ; rdfs:domain :ActionItem ; rdfs:range xsd:date ;     rdfs:label "due date" .
+
+# ---- Keys -----------------------------------------------------------
+
+:Person  owl:hasKey ( :email ) .
+:Meeting owl:hasKey ( :meetingId ) .

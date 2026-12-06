@@ -8,6 +8,11 @@ class Settings(BaseSettings):
     NEO4J_URL:str
     NEO4J_USERNAME: str
     NEO4J_PASSWORD:SecretStr
+    # LLM, reached only through LiteLLM. With LLM_API_BASE unset, LiteLLM calls the
+    # provider directly; set it to the LiteLLM gateway URL to go through the gateway.
+    LLM_MODEL: str = "gemini/gemini-flash-latest"
+    LLM_API_BASE: str | None = None
+    LLM_API_KEY: SecretStr | None = None
 
 @lru_cache
 def get_Settings()-> Settings:
