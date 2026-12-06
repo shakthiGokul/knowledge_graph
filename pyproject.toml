@@ -27,6 +27,11 @@ dev = [
 requires = ["uv_build>=0.13.12,<0.14.0"]
 build-backend = "uv_build"
 
+# Flat layout: two top-level packages at the repo root, no src/ folder.
+[tool.uv.build-backend]
+module-root = ""
+module-name = ["meeting_kg", "api"]
+
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["."]
 testpaths = ["tests"]
