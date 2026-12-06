@@ -1,147 +1,106 @@
 # Meeting Knowledge Graph
 
-A hybrid knowledge graph of meeting outcomes. It extracts action items, owners, decisions and blockers from meeting transcripts and answers relationship questions that vector search alone cannot, such as *"what is blocked, directly or indirectly, by the vendor decision?"*
+A hybrid knowledge graph of meeting outcomes, queried through its ontology. It extracts action items, owners, decisions and blockers from meeting transcripts and answers relationship questions that vector search alone cannot, such as *"what is blocked, directly or indirectly, by the vendor shortlist item?"*
 
+- **Neon Postgres** holds the raw meetings, attendees, people and transcript lines.
 - **Neo4j** holds the facts extracted from transcripts.
-- **Stardog** queries the raw Neon tables in place, through a virtual graph, with no copying.
-- **FastAPI** is the only entry point. An external LLM, reached only through the **LiteLLM** gateway, picks which store answers each question, and FastAPI runs every query.
+- **Stardog** will query the raw Neon tables in place, through a virtual graph mapped to the same ontology.
+- **FastAPI** is the only entry point. An LLM reached through **LiteLLM** picks the queries, and FastAPI runs them.
 
-> Status: two-day prototype. The folder structure is in place, but the files are still empty.
+> Status: learning prototype. The folder layout is in place. Most modules are still empty placeholders.
 
-## Architecture
+## Ontology-driven queries
 
-```
-Neon Postgres ──► Reader ──► Extraction + entity resolution + SHACL ──► Neo4j
-(meetings,        (rows →    (LLM via LiteLLM, RDF, pySHACL;            (extracted facts,
- utterances)       transcript  failures go to a review table in Neon)    uri on every node)
-     │             JSON)
-     └── mapped in place (SMS2) ──► Stardog virtual graph (SPARQL + OWL)
-```
+One hand-written ontology, `semantic/ontology/meeting_kg.ttl`, defines every class and property. Each class carries a `:store` tag (`neo4j`, `stardog` or `both`), so the LLM knows where its data lives. Every query, whether a template or written by the LLM, may use only terms from this ontology.
 
-How a question is answered:
+Questions are answered in two tiers:
 
-1. A user sends a question to `POST /ask`.
-2. FastAPI sends the LLM, through the gateway, the question, a summary of the ontology with each class's store tag, and the list of tools.
-3. The LLM chooses tools from Neo4j, Stardog or both. It never writes its own Cypher or SPARQL and never connects to a store.
-4. FastAPI runs the chosen read-only query templates, joins the results on **email** and **Neon meeting id**, and returns them to the LLM.
-5. The LLM writes the answer with sources. If neither store has supporting facts, the answer says nothing was found.
+1. **Tier 1, templates.** Tested, read-only Cypher (Neo4j) and SPARQL (Stardog) files in `semantic/queries/`. The LLM picks a template and fills in its parameters.
+2. **Tier 2, custom queries.** When no template fits, the LLM writes a read-only query from the ontology. It runs only after it passes the guardrails: every term exists in the ontology, the query is read-only, a 100-row limit, a 10-second timeout, and one retry.
+
+Results from both stores are joined on `email` (Person) and `meetingId` (Meeting). See [docs/architecture.md](docs/architecture.md) for details.
+
+### Ontology at a glance
+
+| Class | Store | Meaning |
+|---|---|---|
+| Meeting | both | A scheduled conversation with a title, project, organiser and start time. Key: `meetingId` |
+| Person | both | Someone who attends meetings. Key: `email` |
+| Utterance | stardog | One line of a transcript |
+| MeetingOutcome | neo4j | An action item or decision, traced to the line it came from |
+| ActionItem | neo4j | A task with one owner and a status (subclass of MeetingOutcome) |
+| Decision | neo4j | A choice the meeting agreed on (subclass of MeetingOutcome) |
+| ActionItemStatus | neo4j | Open, InProgress, Blocked, Completed or ToBeAnalysed |
+
+Links: `organiser`, `attended`, `partOf`, `spokenBy`, `raisedIn`, `extractedFrom`, `ownedBy` (inverse `owns`), `status`, and `blockedBy`, which is transitive.
 
 ## Repository layout
 
 ```
-src/meeting_kg/           The Python package (src layout); installed into .venv by uv sync
-  pipeline/               Batch job that builds the graph
-    config.py             Reads .env; holds the IRI base in one place
-    reader.py             Neon rows → transcript JSON
-    extract.py            LLM extraction through the gateway (prompt in prompts/extraction.md)
-    resolve.py            Entity resolution by email
-    to_rdf.py             Extraction JSON → RDF with rdflib
-    validate.py           pySHACL; failures go to a review table in Neon
-    load_neo4j.py         Nodes and edges, with a uri on every node
-    run.py                Runs every step in order
-  api/                    FastAPI, the only entry point
-    main.py               POST /ask
-    models.py             Pydantic request and response models
-    llm.py                LiteLLM client and the tool-calling loop
-    context.py            Ontology summary and store tags for the prompt
-    tools/                neo4j_tools.py and stardog_tools.py run the query files in semantic/queries
-    join.py               Merges results on email and meeting id
-semantic/                 Standards layer, no Python
-  ontology/               meeting_kg.owl.ttl: RDFS + OWL classes, relations, store tags
-  shapes/                 meeting_kg.shacl.ttl: SHACL rules, plus the blocked_by cycle rule
-  json-schema/            extraction.schema.json: what the LLM must return when extracting
+semantic/                 Standards files only (Turtle, SHACL, SPARQL, Cypher)
+  ontology/               meeting_kg.ttl: classes, properties, store tags
+  shapes/                 meeting_kg.shacl.ttl: SHACL rules
   mappings/               neon_virtual_graph.sms: Stardog SMS2 mapping, Neon tables → ontology
-  queries/sparql/         One .rq per Stardog tool
-  queries/cypher/         One .cypher per Neo4j tool
-  examples/               good_meeting.ttl (passes SHACL), bad_meeting.ttl (fails)
-sql/neon_schema.sql       Neon tables
-tests/                    test_shapes.py, test_tools.py, questions.yaml (questions + expected store)
+  queries/cypher/         Tier 1 Neo4j templates: find_items, blocked_by, meeting_outcomes, owner_workload
+  queries/sparql/         Tier 1 Stardog templates: meeting_details, attendance, transcript_lines
+  queries/examples/       few_shot.yaml: Tier 2 example questions and queries
+  examples/               good_meeting.ttl: sample data that should pass SHACL
+meeting_kg/               Pipeline: Neon → extract → RDF → SHACL → Neo4j
+  paths.py                Every file path in one place
+  config.py               Settings from .env
+  reader.py               Reads meetings, attendees and utterances from Neon
+  extract.py              LLM extraction through LiteLLM
+  to_rdf.py               Extraction JSON → RDF
+  validate.py             SHACL check with pySHACL
+  load_neo4j.py           Loads nodes and relationships into Neo4j
+  run.py                  Runs every step for one meeting
+  prompts/extract.md      The extraction prompt
+api/                      FastAPI, the only entry point
+  main.py                 GET /health, POST /ask
+  models.py               Request and response models
+  context.py              Ontology summary and few-shot examples for the LLM
+  llm.py                  LiteLLM tool-calling loop
+  join.py                 Merges Neo4j and Stardog rows on email and meetingId
+  tools/templates.py      Loads Tier 1 query files by name
+  tools/neo4j_tools.py    Tier 1 Neo4j tools
+  tools/stardog_tools.py  Tier 1 Stardog tools
+  tools/custom_query.py   Tier 2 custom Cypher and SPARQL
+  tools/guardrails.py     Tier 2 checks
+tests/                    test_shapes.py, test_guardrails.py, questions.yaml
+docs/architecture.md      Architecture summary and link to the design doc
+data/                     Generated output (extracted/, rdf/, review/), ignored by Git
 docker-compose.yml        Neo4j
-pyproject.toml, uv.lock   Dependencies and build config, managed with uv
+pyproject.toml, uv.lock   Dependencies, managed with uv
 ```
-
-## Ontology
-
-Every class has a store tag (`neo4j`, `stardog` or `both`), and that tag goes into the LLM's prompt.
-
-| Class | Meaning | Lives in |
-|---|---|---|
-| Person | Anyone who attends a meeting or owns an item | Both, joined on email |
-| Meeting | One meeting | Both, joined on Neon meeting id |
-| Utterance | One transcript line, with speaker and time | Stardog |
-| ActionItem | A task someone committed to, optional due date | Neo4j |
-| Decision | Something agreed in a meeting | Neo4j |
-| Project | A project that meetings and items refer to | Neo4j |
-
-ActionItem and Decision are kinds of MeetingOutcome. Status is one of `open`, `done`, `blocked` or `cancelled`.
-
-| Relation | From → To | Feature | Lives in |
-|---|---|---|---|
-| attended | Person → Meeting | domain/range | Stardog |
-| said | Person → Utterance | domain/range | Stardog |
-| part_of | Utterance → Meeting | domain/range | Stardog |
-| owns | Person → ActionItem | OWL inverse `ownedBy` | Neo4j |
-| blocked_by | ActionItem → ActionItem or Decision | OWL transitive | Neo4j |
-| mentions | Meeting → Person, ActionItem or Project | domain/range | Neo4j |
-| decided_in | Decision → Meeting | domain/range | Neo4j |
-| extracted_from | ActionItem or Decision → Utterance | domain/range | Neo4j |
-
-**Validation rules** (checked at the silver step, so bad data never reaches Neo4j):
-
-1. Every ActionItem has exactly one owner, and the owner is a Person.
-2. A due date, when present, is a valid date.
-3. Every extracted fact records its source meeting, transcript line and a confidence score.
-4. `blocked_by` never forms a cycle. This is a hand-written SHACL-SPARQL constraint, and the same check runs in Cypher.
-5. Person and Meeting use the same IDs in both stores (email and Neon meeting id).
-
-Reasoning needs only RDFS plus OWL inverse and transitive relations. Every Neo4j node carries a `uri` property with the same IRI as in RDF, for example `kestrel:person/vivek.kumar@kestrel.example`.
-
-## Query tools
-
-Each tool is a fixed, read-only template.
-
-- **Neo4j (Cypher):** `search_entities`, `find_items`, `blocked_by`, `owner_workload`
-- **Stardog (SPARQL):** `meeting_details`, `attendance`, `transcript_lines`
-
-Example questions it must answer:
-
-| Question | Store |
-|---|---|
-| What is blocked, directly or indirectly, by the vendor decision? | Neo4j |
-| Who owns the most open action items across meetings? | Neo4j |
-| How many meetings were held last week, and who spoke most? | Stardog |
-| Who attended the meeting where the vendor decision was made? | Both |
-| What exactly did Vivek say when he took the vendor-quote item? | Both |
 
 ## Setup
 
-Requirements: [uv](https://docs.astral.sh/uv/) (it installs Python 3.14 itself), Docker, a Neon database, Stardog (Cloud free, or Docker with a license file) and an API key for an LLM provider that supports tool calling.
+You need [uv](https://docs.astral.sh/uv/), Docker, a Neon database, Stardog (Cloud free, or Docker with a license file) and an LLM API key.
 
 ```bash
-cp .env.example .env          # fill in NEON_URL, NEO4J_*, STARDOG_*, LLM keys; never commit .env
-uv sync                       # creates .venv from pyproject.toml + uv.lock
-docker compose up -d          # Neo4j
-psql "$NEON_URL" -f sql/neon_schema.sql
+cp .env.example .env     # fill in the values; never commit .env
+uv sync
 ```
 
-Load `semantic/ontology/meeting_kg.owl.ttl` into Stardog and register the virtual graph from `semantic/mappings/neon_virtual_graph.sms`.
-
-## Running
+## Run order
 
 ```bash
-uv run python -m meeting_kg.pipeline.run         # read → extract → resolve → RDF → validate → load Neo4j
-uv run uvicorn meeting_kg.api.main:app --reload  # POST /ask, Swagger at /docs
-uv run pytest                                    # SHACL examples and query tools
+docker compose up -d
+uv run python -m meeting_kg.extract M-001
+uv run python -m meeting_kg.run M-001 --dry-run
+uv run python -m meeting_kg.run M-001
+uv run uvicorn api.main:app --reload --reload-dir api
 ```
 
-## Prototype scope
+Each step works once its module is written.
 
-**In scope:** reading transcripts from Neon, the core ontology, extraction with a SHACL check, Neo4j, the Stardog virtual graph, and FastAPI with LLM routing.
+## Example questions
 
-**After the prototype:** silver tables in Neon, embeddings and the Neo4j vector index, an attendees table mapping, incremental runs (`processed_at`), Protégé review, n10s import, company sign-in with per-meeting access, an optional MCP server, the owner approval and email step, scheduled runs, Teams/Zoom/Meet connectors, and quality tracking.
-
-## Assumptions
-
-- Transcripts are already in Neon, one row per utterance, with a speaker name or email and a timestamp.
-- Stardog can reach the Neon database over the network.
-- The data is anonymised or generated, with no confidential meetings. Check the company data policy before real meetings go in.
+| Question | Store | Tier |
+|---|---|---|
+| What is blocked, directly or indirectly, by the vendor shortlist item? | neo4j | 1 |
+| Who owns the most open action items across meetings? | neo4j | 1 |
+| How many meetings were held last week, and who spoke most? | stardog | 2 |
+| Who attended the meeting where the vendor decision was made? | both | 1 |
+| What exactly did Vivek say when he took the vendor-quote item? | both | 1 |
+| Which decisions have no action item raised in the same meeting? | neo4j | 2 |
