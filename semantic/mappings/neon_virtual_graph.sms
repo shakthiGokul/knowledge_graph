@@ -1,0 +1,76 @@
+# Stardog SMS2 mapping: Neon tables -> meeting ontology terms
+# Data source: neon_meetings (read-only role stardog_reader)
+# IRIs use the same templates as meeting_kg/to_rdf.py
+# Mappings are separated by ";" (none after the last one)
+
+PREFIX : <https://kestrel.example/kg/>
+
+# ---- people: one Person per row --------------------------------------
+# The people table has no team or is_external column: team comes from
+# company (as in meeting_kg/reader.py), and anyone outside Kestrel is external.
+MAPPING <urn:kg:people>
+FROM SQL {
+  SELECT email, full_name, company AS team, company <> 'Kestrel' AS is_external FROM people
+}
+TO {
+  ?person a :Person ;
+      :email ?email ;
+      :fullName ?full_name ;
+      :team ?team ;
+      :isExternal ?is_external .
+}
+WHERE {
+  BIND (template("https://kestrel.example/kg/person/{email}") AS ?person)
+} ;
+
+# ---- meetings: one Meeting per row, linked to its organiser ----------
+MAPPING <urn:kg:meetings>
+FROM SQL {
+  SELECT meeting_id, title, project, started_at, duration_min, organiser_email FROM meetings
+}
+TO {
+  ?meeting a :Meeting ;
+      :meetingId ?meeting_id ;
+      :title ?title ;
+      :project ?project ;
+      :startedAt ?started_at ;
+      :durationMin ?duration_min ;
+      :organiser ?organiser .
+}
+WHERE {
+  BIND (template("https://kestrel.example/kg/meeting/{meeting_id}") AS ?meeting)
+  BIND (template("https://kestrel.example/kg/person/{organiser_email}") AS ?organiser)
+} ;
+
+# ---- attendees: each row is a link, not a thing -----------------------
+MAPPING <urn:kg:attendees>
+FROM SQL {
+  SELECT meeting_id, email FROM attendees
+}
+TO {
+  ?person :attended ?meeting .
+}
+WHERE {
+  BIND (template("https://kestrel.example/kg/person/{email}") AS ?person)
+  BIND (template("https://kestrel.example/kg/meeting/{meeting_id}") AS ?meeting)
+} ;
+
+# ---- utterances: one Utterance per transcript line --------------------
+MAPPING <urn:kg:utterances>
+FROM SQL {
+  SELECT utterance_id, meeting_id, seq, offset_seconds, speaker_label, speaker_email, text FROM utterances
+}
+TO {
+  ?line a :Utterance ;
+      :partOf ?meeting ;
+      :seq ?seq ;
+      :offsetSeconds ?offset_seconds ;
+      :speakerLabel ?speaker_label ;
+      :spokenBy ?speaker ;
+      :text ?text .
+}
+WHERE {
+  BIND (template("https://kestrel.example/kg/utterance/{utterance_id}") AS ?line)
+  BIND (template("https://kestrel.example/kg/meeting/{meeting_id}") AS ?meeting)
+  BIND (template("https://kestrel.example/kg/person/{speaker_email}") AS ?speaker)
+}
