@@ -1,0 +1,12 @@
+{
+  "version": "0.2",
+  "language": "en",
+  "words": [
+    "stardog",
+    "pystardog",
+    "sparql",
+    "litellm",
+    "pydantic"
+  ],
+  "ignorePaths": [".venv", "uv.lock", ".env"]
+}

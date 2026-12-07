@@ -13,6 +13,12 @@ class Settings(BaseSettings):
     LLM_MODEL: str = "gemini/gemini-flash-latest"
     LLM_API_BASE: str | None = None
     LLM_API_KEY: SecretStr | None = None
+    # Stardog, used only by the API (api/tools/stardog_tools.py). Optional so the
+    # pipeline runs without it; connection() raises if endpoint or database is unset.
+    STARDOG_ENDPOINT: str | None = None
+    STARDOG_DATABASE: str | None = None
+    STARDOG_USERNAME: str | None = None
+    STARDOG_PASSWORD: SecretStr | None = None
 
 @lru_cache
 def get_Settings()-> Settings:
