@@ -1,0 +1,22 @@
+# Tier 1 template: meeting_details
+# Input:  ?meeting, filled in by run_template, e.g. meeting_iri("M-001")
+# Output: one row with the meeting's facts and its organiser
+# Also used as Gemini's example in few_shot.yaml, so keep it correct.
+
+PREFIX : <https://kestrel.example/kg/>
+
+SELECT ?meeting_id ?title ?project ?started ?organiser ?organiser_email
+WHERE {
+  GRAPH <virtual://neon_kg> {          # read Neon through the virtual graph
+
+    ?meeting :meetingId ?meeting_id ;  # join key with Neo4j
+             :title     ?title ;
+             :startedAt ?started ;
+             :organiser ?o .           # a link to a Person, not a name
+
+    ?o :fullName ?organiser ;          # hop to the person to get their name
+       :email    ?organiser_email .    # join key with Neo4j
+
+    OPTIONAL { ?meeting :project ?project }   # keep the row even if project is empty
+  }
+}
