@@ -70,3 +70,7 @@ def ontology_summary(store: str) -> str:
     return "\n".join(lines)
 
 
+if __name__ == "__main__":
+    # uv run python -m api.context stardog
+    import sys
+    print(ontology_summary(sys.argv[1] if len(sys.argv) > 1 else "stardog"))
