@@ -232,3 +232,4 @@
 
 :Person  owl:hasKey ( :email ) .
 :Meeting owl:hasKey ( :meetingId ) .
+:meetingSummary :store "neo4j" .
